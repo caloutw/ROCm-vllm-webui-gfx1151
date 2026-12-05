@@ -24,7 +24,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +35,6 @@ from vllm_common import (ROOT, MODELS_DIR, JOBS_DIR, list_models, model_path, fo
 
 PASSWORD = os.environ.get("password") or ""
 VLLM_PORT = int(os.environ.get("vllm_port") or 8090)
-VLLM_PUBLIC = os.environ.get("vllm_public", "0") == "1"
 VLLM_API_KEY = os.environ.get("vllm_api_key") or ""
 SERVE_CFG = os.path.join(ROOT, "serve.json")
 DOWNLOAD_SCRIPT = os.path.join(APP_DIR, "download.py")
@@ -67,7 +67,8 @@ async def http_error(request, exc):
 
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if PASSWORD:
+    # Only the console asks for the password; the API under /v1 uses vllm_api_key
+    if PASSWORD and (request.url.path == "/admin" or request.url.path.startswith("/admin/")):
         import base64
         ok = False
         header = request.headers.get("authorization", "")
@@ -152,13 +153,12 @@ def gpu_memory():
             "gtt_used": best["mem_info_gtt_used"], "gtt_total": best["mem_info_gtt_total"]}
 
 
-@app.get("/api/status")
+@app.get("/admin/api/status")
 def status():
     return {
         "root": ROOT,
         "versions": {k: INFO.get(k) for k in ("vllm", "torch", "transformers", "triton", "pytorch-triton-rocm") if INFO.get(k)},
         "vllm_port": VLLM_PORT,
-        "vllm_public": VLLM_PUBLIC,
         "api_key": bool(VLLM_API_KEY),
         "serving": SERVE["model"] if alive(SERVE["proc"]) else None,
         "served_name": (SERVE["cfg"] or {}).get("name") if alive(SERVE["proc"]) else None,
@@ -232,7 +232,7 @@ def _has_ngram_tables(model_dir):
 
 def _build_args(cfg, model_dir):
     name = cfg["name"] or os.path.basename(model_dir)
-    args = ["vllm", "serve", model_dir, "--host", "0.0.0.0" if VLLM_PUBLIC else "127.0.0.1",
+    args = ["vllm", "serve", model_dir, "--host", "127.0.0.1",
             "--port", str(VLLM_PORT), "--served-model-name", name,
             "--max-model-len", str(cfg["max_model_len"]),
             "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"]),
@@ -349,7 +349,7 @@ def _check_ready():
             pass
 
 
-@app.get("/api/serve")
+@app.get("/admin/api/serve")
 def serve_status(log: int = 400):
     _check_ready()
     saved = read_json(SERVE_CFG) or {}
@@ -357,12 +357,12 @@ def serve_status(log: int = 400):
     return {"running": alive(SERVE["proc"]), "ready": SERVE["ready"] and alive(SERVE["proc"]),
             "model": SERVE["model"], "started": SERVE["started"], "ready_at": SERVE["ready_at"],
             "code": SERVE["code"], "cfg": SERVE["cfg"], "saved": saved, "defaults": SERVE_DEFAULTS,
-            "port": VLLM_PORT, "public": VLLM_PUBLIC,
+            
             "parsers": {"reasoning": INFO.get("reasoning_parsers") or [], "tool": INFO.get("tool_parsers") or []},
             "log": "\n".join(lines)}
 
 
-@app.post("/api/serve")
+@app.post("/admin/api/serve")
 async def start_serve(request: Request):
     cfg = _validate_serve(await request.json())
     with LOCK:
@@ -374,7 +374,7 @@ async def start_serve(request: Request):
     return {"ok": True}
 
 
-@app.post("/api/serve/stop")
+@app.post("/admin/api/serve/stop")
 def stop_serve():
     with LOCK:
         if not alive(SERVE["proc"]):
@@ -383,7 +383,7 @@ def stop_serve():
     return {"ok": True}
 
 
-@app.post("/api/chat")
+@app.post("/admin/api/chat")
 async def chat(request: Request):
     """Proxy to vLLM's /v1/chat/completions (streaming)."""
     if not (alive(SERVE["proc"]) and SERVE["ready"]):
@@ -485,7 +485,7 @@ def _metrics_loop():
 threading.Thread(target=_metrics_loop, daemon=True).start()
 
 
-@app.get("/api/metrics")
+@app.get("/admin/api/metrics")
 def api_metrics(since: float = 0):
     cur = METRICS["raw"] if alive(SERVE["proc"]) and SERVE["ready"] else {}
     hist = [p for p in METRICS["history"] if p["t"] > since]
@@ -511,7 +511,7 @@ def api_metrics(since: float = 0):
 # ==========================================
 # Models
 # ==========================================
-@app.get("/api/models")
+@app.get("/admin/api/models")
 def api_models():
     serving = SERVE["model"] if alive(SERVE["proc"]) else None
     dl_target = DL["target"] if alive(DL["proc"]) else None
@@ -535,7 +535,7 @@ def _rm_empty_parents(path, stop):
         parent = os.path.dirname(parent)
 
 
-@app.delete("/api/models")
+@app.delete("/admin/api/models")
 def delete_model(path: str):
     target = os.path.abspath(os.path.join(MODELS_DIR, path))
     if not target.startswith(MODELS_DIR + os.sep) or not os.path.isdir(target):
@@ -578,7 +578,7 @@ def _watch_download(proc):
     DL["status"] = "done" if DL["code"] == 0 else ("stopped" if DL["stopped"] else "failed")
 
 
-@app.post("/api/download")
+@app.post("/admin/api/download")
 async def start_download(request: Request):
     body = await request.json()
     repo = (body.get("repo") or "").strip()
@@ -603,7 +603,7 @@ async def start_download(request: Request):
     return {"ok": True}
 
 
-@app.get("/api/download")
+@app.get("/admin/api/download")
 def download_status():
     done = folder_size(DL["target"]) if DL["target"] and os.path.isdir(DL["target"]) else 0
     cache = os.path.join(DL["target"], ".cache") if DL["target"] else None
@@ -619,7 +619,7 @@ def download_status():
             "started": DL["started"], "code": DL["code"], "log": "\n".join(DL["log"][-200:])}
 
 
-@app.post("/api/download/stop")
+@app.post("/admin/api/download/stop")
 def stop_download():
     if not alive(DL["proc"]):
         err(409, "沒有下載在執行")
@@ -645,7 +645,42 @@ def shutdown():
     _stop_server(wait=20)
 
 
-app.mount("/", StaticFiles(directory=os.path.join(APP_DIR, "web"), html=True), name="web")
+# ==========================================
+# One port: the console under /admin, everything else goes to vLLM
+# ==========================================
+@app.get("/admin")
+def admin_redirect():
+    return RedirectResponse("/admin/")
+
+
+app.mount("/admin", StaticFiles(directory=os.path.join(APP_DIR, "web"), html=True), name="web")
+
+PROXY = httpx.AsyncClient(base_url=f"http://127.0.0.1:{VLLM_PORT}", timeout=httpx.Timeout(None, connect=5))
+HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+               "transfer-encoding", "upgrade", "host", "content-length"}
+
+
+def _api_error(status, msg):
+    return JSONResponse(status_code=status, content={"error": {"message": msg, "type": "service_unavailable",
+                                                               "code": status}})
+
+
+@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
+async def vllm_proxy(path: str, request: Request):
+    if path == "":
+        return RedirectResponse("/admin/")
+    if not alive(SERVE["proc"]):
+        return _api_error(503, "No model is being served. Load one at /admin.")
+    headers = [(k, v) for k, v in request.headers.items() if k.lower() not in HOP_HEADERS]
+    req = PROXY.build_request(request.method, "/" + path, params=request.query_params, headers=headers,
+                              content=await request.body())
+    try:
+        r = await PROXY.send(req, stream=True)
+    except httpx.TransportError as e:
+        print("proxy error:", repr(e), flush=True)
+        return _api_error(503, "vLLM is still starting. Try again shortly.")
+    out = {k: v for k, v in r.headers.items() if k.lower() not in HOP_HEADERS}
+    return StreamingResponse(r.aiter_raw(), status_code=r.status_code, headers=out, background=BackgroundTask(r.aclose))
 
 
 if __name__ == "__main__":

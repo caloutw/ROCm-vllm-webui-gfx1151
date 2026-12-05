@@ -35,14 +35,12 @@ docker run -d \
     --group-add $(stat -c %g /dev/dri/renderD128) \
     --ipc=host \
     -e PUID=$(id -u) -e PGID=$(id -g) \
-    -e vllm_public=1 \
     -p 7890:7890 \
-    -p 8090:8090 \
     -v ~/Docker/rocm-vllm-webui-gfx1151:/root/workspace \
     ghcr.io/caloutw/rocm-vllm-webui-gfx1151:latest
 ```
 
-* `-p 8090:8090` and `-e vllm_public=1` expose vLLM's OpenAI-compatible API. Leave both out if only the web UI needs it.
+* One port serves both: the web console at `/admin`, and vLLM's OpenAI-compatible API (`/v1/...`, plus `/health`, `/metrics` and the rest of vLLM's routes) at every other path.
 * `--ipc=host` gives vLLM enough shared memory.
 * `--group-add` takes numeric GIDs: on some hosts `/dev/kfd` belongs to a `render` group that does not exist inside the container.
 
@@ -51,7 +49,7 @@ docker run -d \
 Open the following URL in your browser:
 
 ```text
-http://localhost:7890
+http://localhost:7890/admin
 ```
 
 | Page | What it does |
@@ -61,17 +59,16 @@ http://localhost:7890
 | 服務設定 (Serving) | Start / stop / restart vLLM: context length, GPU memory share, max concurrent requests, KV cache dtype, reasoning and tool-call parsers, MTP speculative decoding, extra flags and environment variables; live log |
 | 對話測試 (Chat) | Multi-turn chat test, with the reasoning shown separately, time to first token and tokens/s |
 
-The OpenAI-compatible API (when exposed) is at `http://localhost:8090/v1`.
+The OpenAI-compatible API is on the same port, at `http://localhost:7890/v1`.
 
 ## Environment variables
 
 | Variable | Description | Default |
 |---|---|---|
-| `port` | Web UI port | `7890` |
-| `vllm_port` | vLLM API port | `8090` |
-| `vllm_public` | `1` = vLLM listens on all interfaces (needed for `-p 8090:8090`) | `0` |
-| `vllm_api_key` | Require this API key on vLLM's API | *None* |
-| `password` | Ask for this password when opening the web UI (any username) | *None* |
+| `port` | Port for the web console and the API | `7890` |
+| `vllm_port` | Port vLLM listens on inside the container (not published) | `8090` |
+| `vllm_api_key` | Require this API key on the API (`Authorization: Bearer ...`) | *None* |
+| `password` | Ask for this password when opening `/admin` (any username). The API is not covered: use `vllm_api_key` | *None* |
 | `PUID` / `PGID` | Give output files to this user | *None* |
 | `fix_permissions` | Make the whole workspace readable and writable on startup | `1` |
 

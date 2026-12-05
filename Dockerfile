@@ -95,7 +95,6 @@ RUN pip install --no-cache-dir --retries 10 --timeout 60 -c /spc/constraints.txt
 ENV WORKSPACE_ROOT=/root/workspace \
     port=7890 \
     vllm_port=8090 \
-    vllm_public=0 \
     vllm_api_key="" \
     password="" \
     PUID="" \
@@ -110,5 +109,5 @@ COPY web /opt/vllm-web/web
 RUN chmod +x /opt/vllm-web/run.sh && mkdir -p /root/workspace
 
 WORKDIR /root/workspace
-EXPOSE 7890 8090
+EXPOSE 7890
 CMD ["/opt/vllm-web/run.sh"]

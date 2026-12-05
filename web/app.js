@@ -48,7 +48,7 @@ const STATE_TEXT = { running: "執行中", done: "完成", failed: "失敗", sto
 const servedName = (path) => (path || "").split("/").pop();
 
 async function refreshStatus() {
-  try { STATUS = await api("/api/status"); } catch { return; }
+  try { STATUS = await api("api/status"); } catch { return; }
   const parts = [];
   if (STATUS.serving) parts.push(`<span class="dot"></span>${STATUS.serving_ready ? "服務中" : "載入中"}：${esc(STATUS.served_name || servedName(STATUS.serving))}`);
   if (STATUS.downloading) parts.push(`<span class="dot"></span>下載中：${esc(STATUS.downloading)}`);
@@ -76,7 +76,7 @@ async function pollMetrics(reset = false) {
   clearTimeout(mTimer);
   if (reset) { HIST = []; lastT = 0; }
   let d;
-  try { d = await api(`/api/metrics?since=${lastT}`); } catch { mTimer = setTimeout(pollMetrics, 4000); return; }
+  try { d = await api(`api/metrics?since=${lastT}`); } catch { mTimer = setTimeout(pollMetrics, 4000); return; }
   if (d.history.length) { HIST = HIST.concat(d.history).filter((p) => p.t > Date.now() / 1000 - 1800); lastT = HIST.at(-1).t; }
   if (!d.serving) HIST = [];
   lastMetrics = d;
@@ -163,7 +163,7 @@ window.addEventListener("resize", () => { if (lastMetrics && $("#page-dash").cla
 // 2. Models
 // =====================================================================
 async function refreshModels() {
-  try { MODELS = await api("/api/models"); } catch (e) { return toast(e.message, true); }
+  try { MODELS = await api("api/models"); } catch (e) { return toast(e.message, true); }
   fillModelSelect();
   const total = MODELS.reduce((t, m) => t + (m.size || 0), 0);
   $("#mdTotal").textContent = MODELS.length ? `${MODELS.length} 個，共 ${fmtBytes(total)}` : "";
@@ -184,7 +184,7 @@ $("#mdTable").addEventListener("click", async (e) => {
   const del = e.target.closest("[data-del]"), load = e.target.closest("[data-load]");
   if (del) {
     if (!confirm(`確定要刪除 models/${del.dataset.del}？這個動作無法復原。`)) return;
-    try { const r = await api(`/api/models?path=${encodeURIComponent(del.dataset.del)}`, { method: "DELETE" }); toast(`已刪除，釋放 ${fmtBytes(r.freed)}`); refreshModels(); }
+    try { const r = await api(`api/models?path=${encodeURIComponent(del.dataset.del)}`, { method: "DELETE" }); toast(`已刪除，釋放 ${fmtBytes(r.freed)}`); refreshModels(); }
     catch (err) { toast(err.message, true); }
   }
   if (load) {
@@ -203,17 +203,17 @@ $("#dlBtn").addEventListener("click", async () => {
   const repo = $("#dlRepo").value.trim();
   if (!repo) return toast("請輸入模型名稱", true);
   try {
-    await post("/api/download", { repo, include: $("#dlInclude").value, token: $("#dlToken").value, resume: $("#dlResume").checked });
+    await post("api/download", { repo, include: $("#dlInclude").value, token: $("#dlToken").value, resume: $("#dlResume").checked });
     $("#dlToken").value = "";
     refreshStatus(); pollDownload();
   } catch (e) { toast(e.message, true); }
 });
 $("#dlRepo").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#dlBtn").click(); });
-$("#dlStop").addEventListener("click", async () => { try { await post("/api/download/stop"); } catch (e) { toast(e.message, true); } });
+$("#dlStop").addEventListener("click", async () => { try { await post("api/download/stop"); } catch (e) { toast(e.message, true); } });
 async function pollDownload() {
   clearTimeout(dlTimer);
   let d;
-  try { d = await api("/api/download"); } catch { return; }
+  try { d = await api("api/download"); } catch { return; }
   const running = d.status === "running";
   $("#dlPanel").hidden = !d.repo;
   $("#dlBtn").disabled = running;
@@ -268,7 +268,7 @@ function serveBody() {
     enforce_eager: $("#svEager").checked, trust_remote_code: $("#svTrust").checked, autostart: $("#svAutostart").checked };
 }
 async function startServe() {
-  try { await post("/api/serve", serveBody()); toast("正在啟動 vLLM…（第一次載入可能要好幾分鐘）"); refreshStatus(); pollServe(); refreshModels(); }
+  try { await post("api/serve", serveBody()); toast("正在啟動 vLLM…（第一次載入可能要好幾分鐘）"); refreshStatus(); pollServe(); refreshModels(); }
   catch (e) { toast(e.message, true); }
 }
 $("#svStart").addEventListener("click", () => {
@@ -277,14 +277,14 @@ $("#svStart").addEventListener("click", () => {
 });
 $("#svStop").addEventListener("click", async () => {
   if (!confirm("停止 vLLM？")) return;
-  try { await post("/api/serve/stop"); toast("已停止"); refreshStatus(); pollServe(); refreshModels(); }
+  try { await post("api/serve/stop"); toast("已停止"); refreshStatus(); pollServe(); refreshModels(); }
   catch (e) { toast(e.message, true); }
 });
 
 async function pollServe() {
   clearTimeout(svTimer);
   let d;
-  try { d = await api("/api/serve"); } catch { return; }
+  try { d = await api("api/serve"); } catch { return; }
   if (!svLoaded) {
     $("#dlReasoning").innerHTML = d.parsers.reasoning.map((p) => `<option value="${esc(p)}">`).join("");
     $("#dlTool").innerHTML = d.parsers.tool.map((p) => `<option value="${esc(p)}">`).join("");
@@ -298,7 +298,7 @@ async function pollServe() {
   $("#svStop").hidden = !d.running;
   $("#svStart").textContent = d.running ? "用新設定重啟" : "啟動";
   $("#chSend").disabled = !(d.running && d.ready);
-  const api_url = d.public ? `http://&lt;這台電腦&gt;:${d.port}/v1` : `http://127.0.0.1:${d.port}/v1（只在容器內）`;
+  const api_url = `${esc(location.origin)}/v1`;
   $("#svInfo").innerHTML = d.running
     ? `對外名稱 <code>${esc(d.cfg?.name || servedName(d.model))}</code>　·　OpenAI 相容 API：<code>${api_url}</code>${STATUS.api_key ? "　·　需要 API key" : ""}`
     : "";
@@ -339,7 +339,7 @@ async function sendChat() {
   const t0 = performance.now();
   CHAT.abort = new AbortController();
   try {
-    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: CHAT.abort.signal,
+    const res = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: CHAT.abort.signal,
       body: JSON.stringify({ messages, temperature: Number($("#chTemp").value) || 0, max_tokens: Number($("#chMax").value) || 4096,
         chat_template_kwargs: { enable_thinking: $("#chThink").checked } }) });
     if (!res.ok) { let m = res.statusText; try { m = (await res.json()).message; } catch { /* */ } throw new Error(m); }
