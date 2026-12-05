@@ -46,8 +46,17 @@ jobs:
           docker info --format 'Docker root: {{.DockerRootDir}}'
           df -h / /mnt
 
+      # This repository uses SHA-256 object IDs, which actions/checkout cannot fetch: check out with git
       - name: Checkout repository
-        uses: actions/checkout@v4
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
 
       - name: Install cosign
         if: github.event_name != 'pull_request'
