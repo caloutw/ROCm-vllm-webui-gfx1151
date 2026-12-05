@@ -1,0 +1,15 @@
+diff --git a/vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py b/vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py
+index 51c7bc2c7..16f534dd1 100644
+--- a/vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py
++++ b/vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py
+@@ -922,6 +922,10 @@ class RDNAHybridW4A16LinearKernel(MPLinearKernel):
+ 
+     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+         c = self.config
++        if not c.zero_points:
++            # Symmetric GPTQ checkpoints still carry qzeros. This kernel reads
++            # any w_zp as asymmetric zero-points, so drop the unused one.
++            self._retire_unused_zp(layer)
+ 
+         w_q_raw = getattr(layer, self.w_q_name)
+ 

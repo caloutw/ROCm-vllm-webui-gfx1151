@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vLLM gfx1151</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vllm.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">vLLM</div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-page="dash" role="tab">儀表板</button>
+    <button class="tab" data-page="models" role="tab">模型</button>
+    <button class="tab" data-page="serve" role="tab">服務設定</button>
+    <button class="tab" data-page="chat" role="tab">對話測試</button>
+  </nav>
+  <div id="globalStatus" class="global-status"></div>
+</header>
+
+<main>
+<!-- ============ 1. 儀表板 ============ -->
+<section id="page-dash" class="page active">
+  <div class="card">
+    <div class="card-head">
+      <div><h2 id="dsModel">沒有模型在執行</h2><div id="dsSub" class="muted small"></div></div>
+      <span id="dsStatus" class="badge"></span>
+    </div>
+    <div class="tiles">
+      <div class="tile big"><div class="tile-label">處理中的請求</div><div class="tile-value" id="tRunning">—</div><div class="tile-sub" id="tRunningSub"></div></div>
+      <div class="tile big"><div class="tile-label">排隊中</div><div class="tile-value" id="tWaiting">—</div><div class="tile-sub">等著進批次的請求</div></div>
+      <div class="tile"><div class="tile-label">生成速度</div><div class="tile-value" id="tGen">—</div><div class="tile-sub">所有請求合計</div></div>
+      <div class="tile"><div class="tile-label">讀入速度</div><div class="tile-value" id="tPrompt">—</div><div class="tile-sub">prefill</div></div>
+      <div class="tile"><div class="tile-label">KV cache</div><div class="tile-value" id="tKv">—</div><div class="meter"><div id="tKvBar"></div></div></div>
+      <div class="tile"><div class="tile-label">首 token 延遲</div><div class="tile-value" id="tTtft">—</div><div class="tile-sub" id="tTtftSub">最近 1 分鐘平均</div></div>
+      <div class="tile"><div class="tile-label">完成的請求</div><div class="tile-value" id="tDone">—</div><div class="tile-sub" id="tDoneSub"></div></div>
+      <div class="tile"><div class="tile-label">GPU 記憶體</div><div class="tile-value" id="tMem">—</div><div class="meter"><div id="tMemBar"></div></div><div class="tile-sub" id="tMemSub"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>最近 30 分鐘</h2><span class="muted small" id="dsNote">每 2 秒更新</span></div>
+    <div class="charts">
+      <div class="chart-box"><div class="chart-head">請求數</div><div class="chart" id="cReq"></div></div>
+      <div class="chart-box"><div class="chart-head">速度 (tokens/s)</div><div class="chart" id="cTps"></div></div>
+      <div class="chart-box"><div class="chart-head">KV cache 使用率 (%)</div><div class="chart" id="cKv"></div></div>
+      <div class="chart-box"><div class="chart-head">延遲 (秒)</div><div class="chart" id="cLat"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>累計</h2><span class="muted small">從這次啟動 vLLM 開始</span></div>
+    <div id="dsTotals" class="kv-list"></div>
+  </div>
+</section>
+
+<!-- ============ 2. 模型 ============ -->
+<section id="page-models" class="page">
+  <div class="card">
+    <div class="card-head"><h2>本機模型 <span class="muted small">models/</span></h2><span id="mdTotal" class="muted small"></span></div>
+    <div class="table-wrap"><table class="table" id="mdTable">
+      <thead><tr><th>模型</th><th>量化</th><th>架構</th><th>大小</th><th>下載時間</th><th></th></tr></thead><tbody></tbody>
+    </table></div>
+    <div class="muted small">按「載入」會用「服務設定」頁目前的設定換成這個模型（正在跑的模型會先停掉）。</div>
+  </div>
+
+  <div class="card">
+    <h2>下載 Hugging Face 模型</h2>
+    <label class="field">模型
+      <input id="dlRepo" placeholder="例如 Qwen/Qwen4-35B-A3B 或 https://huggingface.co/…" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field"><span>檔案篩選 <span class="opt">選填</span></span>
+      <input id="dlInclude" placeholder="只下載符合的檔案，多個用逗號分開，例如 *.safetensors,*.json" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field"><span>Token <span class="opt">選填</span></span>
+      <input id="dlToken" type="password" placeholder="hf_…（私人或需同意條款的模型才需要）" autocomplete="off">
+    </label>
+    <label class="small"><input type="checkbox" id="dlResume"> 目標資料夾已存在時繼續下載（補完中斷的下載）</label>
+    <div class="muted small">vLLM 吃 safetensors 格式：BF16、GPTQ、AWQ、AutoRound、compressed-tensors 等。GGUF 請用 llama.cpp 容器。Token 只用於這次下載，不會存檔。</div>
+    <div class="actions">
+      <button id="dlStop" class="btn danger" hidden>停止</button>
+      <button id="dlBtn" class="btn primary">下載</button>
+    </div>
+    <div id="dlPanel" hidden>
+      <div class="progress"><div id="dlBar" class="progress-bar"></div></div>
+      <div id="dlNums" class="nums"></div>
+      <pre id="dlLog" class="code log"></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3. 服務設定 ============ -->
+<section id="page-serve" class="page">
+  <div class="card">
+    <div class="card-head"><h2>vLLM</h2><span id="svStatus" class="badge"></span></div>
+    <div class="cfg-form">
+      <label class="f" style="grid-column:1/-1"><span>模型</span><select id="svModel"><option value="">請選擇…</option></select></label>
+      <label class="f"><span>對外名稱 <code>--served-model-name</code></span><input id="svName" placeholder="留空 = 資料夾名稱" spellcheck="false" autocomplete="off"><small>API 呼叫時的 <code>model</code></small></label>
+      <label class="f"><span>上下文長度 <code>--max-model-len</code></span><input id="svLen" inputmode="numeric"><small id="svLenHint">每個請求最多能用的 tokens</small></label>
+      <label class="f"><span>GPU 記憶體比例 <code>--gpu-memory-utilization</code></span><input id="svMem" inputmode="decimal"><small>權重之外剩下的都拿來放 KV cache</small></label>
+      <label class="f"><span>同時處理數 <code>--max-num-seqs</code></span><input id="svSeqs" inputmode="numeric"><small>超過的請求會排隊</small></label>
+      <label class="f"><span>每批最多 tokens <code>--max-num-batched-tokens</code></span><input id="svBatch" inputmode="numeric"><small>0 = vLLM 預設</small></label>
+      <label class="f"><span>KV cache 格式 <code>--kv-cache-dtype</code></span>
+        <select id="svKv"><option value="auto">auto（跟模型一樣）</option><option value="fp8">fp8（省一半，可能較慢）</option><option value="bfloat16">bfloat16</option></select></label>
+      <label class="f"><span>思考解析 <code>--reasoning-parser</code></span><input id="svReasoning" list="dlReasoning" placeholder="留空 = 不拆" spellcheck="false" autocomplete="off"><datalist id="dlReasoning"></datalist><small>把 &lt;think&gt; 拆到 reasoning_content</small></label>
+      <label class="f"><span>工具呼叫 <code>--tool-call-parser</code></span><input id="svTool" list="dlTool" placeholder="留空 = 不開" spellcheck="false" autocomplete="off"><datalist id="dlTool"></datalist><small>會同時加上 --enable-auto-tool-choice</small></label>
+      <label class="f"><span>MTP 預測 token 數</span><input id="svMtp" inputmode="numeric"><small>0 = 關閉；模型有 MTP 層才能開</small></label>
+      <label class="f" style="grid-column:1/-1"><span>額外參數</span><input id="svExtra" placeholder="例如 --attention-backend TRITON_ATTN --limit-mm-per-prompt '{&quot;image&quot;:2}'" spellcheck="false"></label>
+      <label class="f" style="grid-column:1/-1"><span>環境變數 <small class="muted">每行一個 KEY=VALUE</small></span><textarea id="svEnv" class="code" rows="2" spellcheck="false" placeholder="例如 VLLM_ROCM_USE_AITER=0"></textarea></label>
+    </div>
+    <div class="checks">
+      <label class="small"><input type="checkbox" id="svPrefix"> Prefix caching（相同開頭的請求共用 KV）</label>
+      <label class="small"><input type="checkbox" id="svEager"> Enforce eager（不用 CUDA/HIP graph：啟動快、跑比較慢，除錯用）</label>
+      <label class="small"><input type="checkbox" id="svTrust"> trust-remote-code</label>
+      <label class="small"><input type="checkbox" id="svAutostart"> 容器重開時自動用這組設定啟動</label>
+    </div>
+    <div class="actions">
+      <button id="svStop" class="btn danger" hidden>停止</button>
+      <button id="svStart" class="btn primary" disabled>啟動</button>
+    </div>
+    <div id="svInfo" class="muted small"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>vLLM log</h2><span id="svElapsed" class="muted small"></span></div>
+    <pre id="svLog" class="code log tall"></pre>
+  </div>
+</section>
+
+<!-- ============ 4. 對話測試 ============ -->
+<section id="page-chat" class="page">
+  <div class="card">
+    <div class="card-head"><h2>對話測試</h2>
+      <div class="run-actions">
+        <label class="small muted">溫度 <input id="chTemp" class="mini" value="0.7" inputmode="decimal"></label>
+        <label class="small muted">最多 <input id="chMax" class="mini" value="4096" inputmode="numeric"> tokens</label>
+        <label class="small muted"><input type="checkbox" id="chThink" checked> 思考</label>
+        <button id="chClear" class="btn">清除</button>
+      </div>
+    </div>
+    <details><summary>System prompt</summary><textarea id="chSystem" class="code" rows="3" spellcheck="false" placeholder="（選填）"></textarea></details>
+    <div id="chLog" class="chat-log"><div class="muted small">啟動 vLLM 後就可以在這裡測試。</div></div>
+    <div class="chat-input">
+      <textarea id="chInput" rows="2" placeholder="輸入訊息，Enter 送出、Shift+Enter 換行" spellcheck="false"></textarea>
+      <button id="chSend" class="btn primary" disabled>送出</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="chart.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
