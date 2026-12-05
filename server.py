@@ -36,6 +36,8 @@ from vllm_common import (ROOT, MODELS_DIR, JOBS_DIR, list_models, model_path, fo
 PASSWORD = os.environ.get("password") or ""
 VLLM_PORT = int(os.environ.get("vllm_port") or 8090)
 VLLM_API_KEY = os.environ.get("vllm_api_key") or ""
+# Origins allowed to call the API from a browser (vLLM allows none by default)
+CORS_ORIGINS = [o.strip() for o in os.environ.get("cors_origins", "*").split(",") if o.strip()]
 SERVE_CFG = os.path.join(ROOT, "serve.json")
 DOWNLOAD_SCRIPT = os.path.join(APP_DIR, "download.py")
 NAME_RE = r"[A-Za-z0-9._:/-]+"
@@ -257,6 +259,8 @@ def _build_args(cfg, model_dir):
         args += ["--api-key", VLLM_API_KEY]
     # gfx1151 (APU): the extensible KV cache reserves device virtual memory and then
     # fails to commit physical pages, so size the KV cache the classic way
+    if CORS_ORIGINS and "--allowed-origins" not in cfg["extra"]:
+        args += ["--allowed-origins", json.dumps(CORS_ORIGINS)]
     if "extensible-kv-cache" not in cfg["extra"]:
         args.append("--no-enable-extensible-kv-cache")
     # N-gram / PLE embedding tables (Qwen4 and others) default to pinned host memory,

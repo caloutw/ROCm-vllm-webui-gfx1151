@@ -68,6 +68,7 @@ The OpenAI-compatible API is on the same port, at `http://localhost:7890/v1`.
 | `port` | Port for the web console and the API | `7890` |
 | `vllm_port` | Port vLLM listens on inside the container (not published) | `8090` |
 | `vllm_api_key` | Require this API key on the API (`Authorization: Bearer ...`) | *None* |
+| `cors_origins` | Origins allowed to call the API from a browser, comma-separated (`*` = any) | `*` |
 | `password` | Ask for this password when opening `/admin` (any username). The API is not covered: use `vllm_api_key` | *None* |
 | `PUID` / `PGID` | Give output files to this user | *None* |
 | `fix_permissions` | Make the whole workspace readable and writable on startup | `1` |

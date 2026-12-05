@@ -96,6 +96,7 @@ ENV WORKSPACE_ROOT=/root/workspace \
     port=7890 \
     vllm_port=8090 \
     vllm_api_key="" \
+    cors_origins="*" \
     password="" \
     PUID="" \
     PGID=""
